@@ -4,6 +4,9 @@ import type { Player, Position } from "./player-types";
 
 // The upstream URL and key live only on the server; the browser talks to /api/players.
 const API_BASE = "https://footballdata.io/api/v1";
+// Used when the FOOTBALLDATA_KEY env var isn't set. This file is server-only, so the key
+// never reaches the browser, but it is visible to anyone who can read this repo.
+const FALLBACK_KEY = "fd_bd1eafe3ce37cbfb835ab89bc0fb9a956aa7d6d5afc90c91";
 const LEAGUE_ID = Number(process.env.FOOTBALLDATA_LEAGUE_ID ?? 15); // England Premier League
 const BATCH = 5;
 const WEEK = 60 * 60 * 24 * 7;
@@ -99,8 +102,7 @@ type FdSeason = { season_id: number; year: number };
 type FdResponse<T> = { success: boolean; data: T; error?: { code?: string; message?: string } };
 
 async function fd<T>(path: string): Promise<T> {
-  const key = process.env.FOOTBALLDATA_KEY;
-  if (!key) throw new Error("FOOTBALLDATA_KEY is not set");
+  const key = process.env.FOOTBALLDATA_KEY || FALLBACK_KEY;
   const res = await fetch(`${API_BASE}/${path}`, {
     headers: { Authorization: `Bearer ${key}` },
     cache: "no-store",
