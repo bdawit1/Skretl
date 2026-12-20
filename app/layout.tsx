@@ -5,11 +5,11 @@ import "./globals.css";
 // A free geometric sans close to the PL site's bold, tightly tracked type.
 const outfit = Outfit({
   variable: "--font-outfit",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext"], // latin-ext has the Š in Škrtel
 });
 
 export const metadata: Metadata = {
-  title: "Skrtel | Daily Premier League player guessing game",
+  title: "Škrtel | Daily Premier League player guessing game",
   description: "Guess the mystery Premier League player in 8 tries. A new player every day.",
 };
 

@@ -14,7 +14,12 @@ type Cell = { v: string; s: Score; ar: "↑" | "↓" | null };
 type Guess = { n: string; result: Cell[] };
 type Status = "playing" | "won" | "lost";
 type Tab = "play" | "help" | "stats";
-type Stats = { played: number; wins: number; streak: number; maxStreak: number; lastWin: number; dist: number[] };
+type Stats = {
+  played: number; wins: number; dist: number[];
+  streak: number; maxStreak: number; lastWin: number; // consecutive days won
+  dayStreak: number; maxDayStreak: number; lastPlayed: number; // consecutive days finished, win or lose
+  highScore: number; bestTime: number | null; // best winning score; fastest win in seconds
+};
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "play", label: "Play" },
@@ -27,7 +32,24 @@ const ls = {
   get(k: string) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch {} },
 };
-const emptyStats = (): Stats => ({ played: 0, wins: 0, streak: 0, maxStreak: 0, lastWin: -1, dist: Array(MAX).fill(0) });
+const emptyStats = (): Stats => ({
+  played: 0, wins: 0, dist: Array(MAX).fill(0),
+  streak: 0, maxStreak: 0, lastWin: -1,
+  dayStreak: 0, maxDayStreak: 0, lastPlayed: -1,
+  highScore: 0, bestTime: null,
+});
+
+// ─── scoring ───
+// A win scores 100 per unused guess (800 for a first-guess win, 100 for the last),
+// plus up to 300 for speed (one point per second under five minutes), minus 50 for the
+// silhouette and 100 for the hint. A loss scores 0.
+const SCORE = { perGuess: 100, timeBonus: 300, silhouette: 50, hint: 100 } as const;
+function scoreFor(won: boolean, guessCount: number, secs: number, silhouette: boolean, hint: boolean) {
+  if (!won) return 0;
+  const base = (MAX - guessCount + 1) * SCORE.perGuess + Math.max(0, SCORE.timeBonus - secs);
+  return Math.max(10, base - (silhouette ? SCORE.silhouette : 0) - (hint ? SCORE.hint : 0));
+}
+const fmtTime = (secs: number) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 function loadStats(): Stats {
   try {
     const s = JSON.parse(ls.get("skr_stats") || "null");
@@ -85,6 +107,11 @@ export default function Game() {
   const [status, setStatus] = useState<Status>("playing");
   const [revealed, setRevealed] = useState(false); // hint text: position and club
   const [silhouette, setSilhouette] = useState(false); // greyed, blurred photo
+  const [startedAt, setStartedAt] = useState<number | null>(null); // first keystroke, ms
+  const [finalSecs, setFinalSecs] = useState<number | null>(null); // frozen when the game ends
+  const [score, setScore] = useState<number | null>(null);
+  const [newBest, setNewBest] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const [stats, setStats] = useState<Stats>(emptyStats);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -117,6 +144,9 @@ export default function Game() {
       if (saved.st) setStatus(saved.st);
       if (saved.sr) setRevealed(true);
       if (saved.ss) setSilhouette(true);
+      if (typeof saved.t0 === "number") setStartedAt(saved.t0);
+      if (typeof saved.secs === "number") setFinalSecs(saved.secs);
+      if (typeof saved.score === "number") setScore(saved.score);
     } catch {}
     setStats(loadStats());
     fetchPlayers();
@@ -131,11 +161,37 @@ export default function Game() {
     return players.filter((p) => !guessed.has(p.n) && normalize(p.n).includes(q)).slice(0, 10);
   }, [query, players, guessed]);
 
-  const persist = (g: Guess[], st: Status, sr: boolean, ss: boolean) =>
-    ls.set(`skr_gs_${day}`, JSON.stringify({ g, st, sr, ss }));
+  type Board = { g: Guess[]; st: Status; sr: boolean; ss: boolean; t0: number | null; secs: number | null; score: number | null };
+  const persist = (patch: Partial<Board>) => {
+    const board: Board = { g: guesses, st: status, sr: revealed, ss: silhouette, t0: startedAt, secs: finalSecs, score, ...patch };
+    ls.set(`skr_gs_${day}`, JSON.stringify(board));
+  };
 
-  function finish(won: boolean, count: number) {
+  // Tick once a second while the clock is running.
+  const running = startedAt !== null && finalSecs === null && status === "playing";
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [running]);
+  const elapsed = finalSecs ?? (startedAt !== null ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0);
+
+  function startClock() {
+    if (startedAt !== null || status !== "playing") return;
+    const t0 = Date.now();
+    setStartedAt(t0);
+    setNow(t0);
+    persist({ t0 });
+  }
+
+  function finish(won: boolean, count: number, pts: number, secs: number) {
     const next = { ...stats, dist: [...stats.dist], played: stats.played + 1 };
+    next.dayStreak = stats.lastPlayed === day - 1 ? stats.dayStreak + 1 : 1;
+    next.maxDayStreak = Math.max(next.maxDayStreak, next.dayStreak);
+    next.lastPlayed = day;
+    setNewBest(won && pts > stats.highScore);
+    next.highScore = Math.max(stats.highScore, pts);
+    if (won) next.bestTime = stats.bestTime === null ? secs : Math.min(stats.bestTime, secs);
     if (won) {
       next.wins += 1;
       next.streak = stats.lastWin === day - 1 ? stats.streak + 1 : 1;
@@ -160,18 +216,26 @@ export default function Game() {
     setStatus(st);
     setQuery("");
     setActive(0);
-    persist(next, st, revealed, silhouette);
-    if (st !== "playing") finish(won, next.length);
+    if (st === "playing") {
+      persist({ g: next, st });
+      return;
+    }
+    const secs = startedAt !== null ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0;
+    const pts = scoreFor(won, next.length, secs, silhouette, revealed);
+    setFinalSecs(secs);
+    setScore(pts);
+    persist({ g: next, st, secs, score: pts });
+    finish(won, next.length, pts, secs);
   }
 
   function reveal() {
     setRevealed(true);
-    persist(guesses, status, true, silhouette);
+    persist({ sr: true });
   }
 
   function revealSilhouette() {
     setSilhouette(true);
-    persist(guesses, status, revealed, true);
+    persist({ ss: true });
   }
 
   // Reopen the result when coming back to a finished puzzle.
@@ -187,8 +251,9 @@ export default function Game() {
   const shareText = useMemo(() => {
     const cnt = status === "won" ? guesses.length : "X";
     const rows = guesses.map((g) => g.result.map((c) => EMOJI[c.s]).join("")).join("\n");
-    return `⚽ Skrtel #${day}\n${cnt}/${MAX}\n\n${rows}\n\n#Skrtel #PremierLeague`;
-  }, [guesses, status, day]);
+    const extra = status === "won" && score !== null ? ` · ${fmtTime(elapsed)} · ${score} pts` : "";
+    return `⚽ Škrtel #${day}\n${cnt}/${MAX}${extra}\n\n${rows}\n\n#Skrtel #PremierLeague`;
+  }, [guesses, status, day, score, elapsed]);
 
   async function share() {
     try {
@@ -217,6 +282,8 @@ export default function Game() {
   }
 
   const winPct = stats.played ? Math.round((stats.wins / stats.played) * 100) : 0;
+  // A streak only counts if the last finished day was today or yesterday.
+  const dayStreak = day && stats.lastPlayed >= day - 1 ? stats.dayStreak : 0;
   const maxDist = Math.max(1, ...stats.dist);
   const listOpen = suggestions.length > 0 && status === "playing";
 
@@ -228,9 +295,9 @@ export default function Game() {
           <span className="utility-note">Not affiliated with the Premier League</span>
         </div>
         <nav className="main-nav" aria-label="Main">
-          <Link className="logo" href="/" aria-label="Skrtel home">
-            <span className="logo-mark" aria-hidden="true">S</span>
-            <span className="logo-word">Skrtel</span>
+          <Link className="logo" href="/" aria-label="Škrtel home">
+            <span className="logo-mark" aria-hidden="true">Š</span>
+            <span className="logo-word">Škrtel</span>
           </Link>
           <div className="tabs" role="tablist" aria-label="Sections">
             {TABS.map((t, i) => (
@@ -259,7 +326,7 @@ export default function Game() {
           <div className="page-head">
             <h1>Guess the Premier League player</h1>
             <p className="meta">
-              Puzzle <b>#{day || "–"}</b> · Streak <b>{stats.streak}</b> · {MAX} chances, new player daily
+              Puzzle <b>#{day || "–"}</b> · Daily streak <b>{dayStreak}</b> · High score <b>{stats.highScore}</b>
             </p>
           </div>
 
@@ -289,7 +356,7 @@ export default function Game() {
                   aria-activedescendant={listOpen ? `opt-${active}` : undefined}
                   disabled={status !== "playing"}
                   value={query}
-                  onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+                  onChange={(e) => { setQuery(e.target.value); setActive(0); if (e.target.value) startClock(); }}
                   onKeyDown={onSearchKey}
                   placeholder={
                     status === "won" ? "Correct! Come back tomorrow"
@@ -349,7 +416,11 @@ export default function Game() {
               </div>
 
               {status === "playing" && (
-                <p className="remaining">Guesses remaining: <b>{MAX - guesses.length}</b></p>
+                <p className="remaining">
+                  Guesses remaining: <b>{MAX - guesses.length}</b> · {startedAt === null
+                    ? "Timer starts when you type"
+                    : <>Time <b className="timer" role="timer" aria-label={`${elapsed} seconds`}>{fmtTime(elapsed)}</b></>}
+                </p>
               )}
 
               {/* Nothing is shown until asked for. The silhouette is a grey, blurred photo;
@@ -400,6 +471,8 @@ export default function Game() {
             <p><b>Wld Reg</b> is the world region of the player&apos;s nationality (W. Europe, S. America, Africa and so on).</p>
             <p><b>Club Reg</b> is where in England the club is based (London, Northwest, Midlands and so on).</p>
             <p>↑ and ↓ show whether the real value is higher or lower than your guess. Press Enter to pick the highlighted suggestion.</p>
+            <p><b>Scoring.</b> The timer starts when you start typing. A win scores {SCORE.perGuess} points for each guess you had left (including the winning one), plus up to {SCORE.timeBonus} for speed: one point for every second under five minutes. Revealing the silhouette costs {SCORE.silhouette} and the hint costs {SCORE.hint}. Your best score is your high score.</p>
+            <p><b>Daily streak</b> counts the days in a row you finish the puzzle, win or lose.</p>
             <button className="btn btn-primary" onClick={() => setTab("play")}>Start playing</button>
           </div>
         </section>
@@ -421,8 +494,10 @@ export default function Game() {
               <dl className="stat-row">
                 <div><dt>Played</dt><dd>{stats.played}</dd></div>
                 <div><dt>Win %</dt><dd>{winPct}</dd></div>
-                <div><dt>Current streak</dt><dd>{stats.streak}</dd></div>
-                <div><dt>Best streak</dt><dd>{stats.maxStreak}</dd></div>
+                <div><dt>Daily streak</dt><dd>{dayStreak}</dd></div>
+                <div><dt>Best daily streak</dt><dd>{stats.maxDayStreak}</dd></div>
+                <div><dt>High score</dt><dd>{stats.highScore}</dd></div>
+                <div><dt>Fastest win</dt><dd>{stats.bestTime === null ? "–" : fmtTime(stats.bestTime)}</dd></div>
               </dl>
               <h2 className="dist-title">Guess distribution</h2>
               <ol className="dist">
@@ -439,7 +514,7 @@ export default function Game() {
       </main>
 
       <footer className="site-footer">
-        Skrtel is an unofficial fan game. Player data is refreshed weekly.
+        Škrtel is an unofficial fan game. Player data is refreshed weekly.
       </footer>
 
       <dialog ref={dialogRef} className="result" aria-labelledby="result-title">
@@ -451,9 +526,13 @@ export default function Game() {
             <span>{target.c} · {target.cReg}</span>
           </p>
         )}
-        <p className="result-streak">
-          {status === "won" ? <>Streak: <b>{stats.streak}</b></> : "Streak reset"}
-        </p>
+        <dl className="result-stats">
+          {/* Boards finished before scoring existed have no saved score or time. */}
+          <div><dt>Score</dt><dd>{score ?? "–"}</dd></div>
+          <div><dt>Time</dt><dd>{finalSecs === null ? "–" : fmtTime(finalSecs)}</dd></div>
+          <div><dt>Daily streak</dt><dd>{dayStreak}</dd></div>
+        </dl>
+        {newBest && <p className="result-best">New high score!</p>}
         <div className="emoji-grid" aria-label="Your result grid">
           {guesses.map((g, i) => <div key={i}>{g.result.map((c) => EMOJI[c.s]).join("")}</div>)}
         </div>
