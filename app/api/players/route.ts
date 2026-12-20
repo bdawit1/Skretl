@@ -5,7 +5,12 @@ export const maxDuration = 60;
 
 export async function GET() {
   try {
-    const players = await getPlayers();
+    // Photo URLs would reveal the data provider, so they are stripped here.
+    const players = (await getPlayers()).map((record) => {
+      const { photoUrl, ...p } = record;
+      void photoUrl;
+      return p;
+    });
     return Response.json(
       { players },
       { headers: { "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800" } },

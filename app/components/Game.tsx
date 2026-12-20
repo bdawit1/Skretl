@@ -344,21 +344,17 @@ export default function Game() {
               )}
 
               <div className="panel hint">
-                <div className="sil-box">
-                  <svg className={`sil ${revealed ? "is-revealed" : ""}`} width="48" height="76" viewBox="0 0 48 76" aria-hidden="true">
-                    <circle cx="24" cy="8" r="8" />
-                    <rect x="21" y="14.5" width="6" height="6" rx="2" />
-                    <path d="M11 25 Q24 32 37 25 L39 53 Q30 58 24 59 Q18 58 9 53 Z" />
-                    <line x1="11" y1="28" x2="2" y2="46" strokeWidth="6" strokeLinecap="round" />
-                    <line x1="37" y1="28" x2="46" y2="40" strokeWidth="6" strokeLinecap="round" />
-                    <line x1="17" y1="57" x2="13" y2="76" strokeWidth="7" strokeLinecap="round" />
-                    <line x1="31" y1="57" x2="37" y2="76" strokeWidth="7" strokeLinecap="round" />
-                  </svg>
-                </div>
+                {target && (
+                  <PlayerPhoto
+                    key={target.id}
+                    id={target.id}
+                    blur={status !== "playing" ? "none" : revealed ? "light" : "heavy"}
+                  />
+                )}
                 <p className="hint-text" aria-live="polite">
                   {revealed && target
                     ? <>Hint: <b>{target.pos}</b> at <b>{target.c}</b> ({target.cReg})</>
-                    : "Stuck? Reveal the player's position and club."}
+                    : "Stuck? Reveal their position and club, and sharpen the photo."}
                 </p>
                 {!revealed && <button className="btn btn-outline" onClick={reveal}>Reveal hint</button>}
               </div>
@@ -426,6 +422,7 @@ export default function Game() {
 
       <dialog ref={dialogRef} className="result" aria-labelledby="result-title">
         <h2 id="result-title">{status === "won" ? "Brilliant!" : "Better luck tomorrow"}</h2>
+        {target && <PlayerPhoto key={`result-${target.id}`} id={target.id} blur="none" large />}
         {target && (
           <p className="result-player">
             The player was <b>{target.n}</b>
@@ -442,5 +439,35 @@ export default function Game() {
         <button className="btn btn-outline btn-block" onClick={() => dialogRef.current?.close()}>Close</button>
       </dialog>
     </>
+  );
+}
+
+// The mystery player's photo: heavily blurred while playing, clearer after the hint,
+// sharp once the game ends. Falls back to a figure when no photo exists.
+function PlayerPhoto({ id, blur, large = false }: { id: number; blur: "heavy" | "light" | "none"; large?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className={`sil-box${large ? " sil-box-lg" : ""}`}>
+      {failed ? (
+        <svg className={`sil blur-${blur}`} width="48" height="76" viewBox="0 0 48 76" aria-hidden="true">
+          <circle cx="24" cy="8" r="8" />
+          <rect x="21" y="14.5" width="6" height="6" rx="2" />
+          <path d="M11 25 Q24 32 37 25 L39 53 Q30 58 24 59 Q18 58 9 53 Z" />
+          <line x1="11" y1="28" x2="2" y2="46" strokeWidth="6" strokeLinecap="round" />
+          <line x1="37" y1="28" x2="46" y2="40" strokeWidth="6" strokeLinecap="round" />
+          <line x1="17" y1="57" x2="13" y2="76" strokeWidth="7" strokeLinecap="round" />
+          <line x1="31" y1="57" x2="37" y2="76" strokeWidth="7" strokeLinecap="round" />
+        </svg>
+      ) : (
+        // Plain <img>: the photo is already a small, cached file from our own route.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          className={`photo blur-${blur}`}
+          src={`/api/photo/${id}`}
+          alt={blur === "none" ? "Photo of the mystery player" : "Blurred photo of the mystery player"}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
   );
 }

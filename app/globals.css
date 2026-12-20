@@ -196,8 +196,15 @@ button:disabled, input:disabled { cursor: not-allowed; }
   width: 64px; height: 82px; flex-shrink: 0; border-radius: 12px;
   background: var(--blue-tint); display: grid; place-items: center;
 }
-.sil { fill: var(--blue); stroke: var(--blue); filter: blur(10px); transition: filter 0.7s ease; }
-.sil.is-revealed { filter: none; }
+.sil-box { overflow: hidden; }
+.sil-box-lg { width: 120px; height: 120px; margin: 0 auto 14px; border-radius: 50%; }
+.sil { fill: var(--blue); stroke: var(--blue); transition: filter 0.7s ease; }
+.photo { width: 100%; height: 100%; object-fit: cover; object-position: top; transition: filter 0.7s ease; }
+/* Scaled up slightly so the blur doesn't leave a pale edge around the box. */
+.photo.blur-heavy { filter: blur(9px) saturate(0.6); transform: scale(1.15); }
+.photo.blur-light { filter: blur(3px); transform: scale(1.05); }
+.sil.blur-heavy { filter: blur(10px); }
+.sil.blur-light { filter: blur(4px); }
 .hint-text { flex: 1; min-width: 160px; margin: 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
 .hint-text b { color: var(--ink); }
 

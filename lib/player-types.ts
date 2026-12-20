@@ -1,6 +1,7 @@
 export type Position = "GK" | "DEF" | "MID" | "FWD";
 
 export type Player = {
+  id: number; // footballdata.io player id, used for /api/photo/[id]
   n: string; // name
   c: string; // club (short display name)
   nat: string; // nationality

@@ -94,6 +94,7 @@ const NATION_ALIASES: Record<string, string> = {
 };
 
 type FdPlayer = {
+  player_id?: number; player_image?: string | null;
   player_name?: string; known_name?: string; nationality?: string; position?: string;
   age?: number | null; height_cm?: number | null; stats?: { appearances?: number | null };
 };
@@ -131,14 +132,20 @@ function unescape(s: string): string {
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
-function toPlayer(p: FdPlayer, clubName: string): Player | null {
+// The photo URL stays on the server; browsers load photos through /api/photo/[id].
+export type PlayerRecord = Player & { photoUrl?: string };
+const PHOTO_HOST = "https://footballdata.io/img/";
+
+function toPlayer(p: FdPlayer, clubName: string): PlayerRecord | null {
   const raw = p.known_name || p.player_name;
   const name = raw && unescape(raw);
   const pos = p.position ? POSITIONS[p.position] : undefined;
-  if (!name || !p.nationality || !pos) return null;
+  if (!name || !p.nationality || !pos || !p.player_id) return null;
   const nat = NATION_ALIASES[p.nationality] ?? p.nationality;
   const club = CLUB_NAMES[clubName] ?? clubName;
   return {
+    id: p.player_id,
+    photoUrl: p.player_image?.startsWith(PHOTO_HOST) ? p.player_image : undefined,
     n: name,
     c: club,
     nat,
@@ -151,14 +158,14 @@ function toPlayer(p: FdPlayer, clubName: string): Player | null {
   };
 }
 
-async function loadAllPlayers(): Promise<Player[]> {
+async function loadAllPlayers(): Promise<PlayerRecord[]> {
   const seasonId = await currentSeasonId();
   const { teams } = await fd<{ teams: FdTeam[] }>(
     `leagues/${LEAGUE_ID}/teams?season_id=${seasonId}&limit=100`,
   );
   if (!teams?.length) throw new Error(`No teams for season ${seasonId}`);
 
-  const players: Player[] = [];
+  const players: PlayerRecord[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < teams.length; i += BATCH) {
     const batch = teams.slice(i, i + BATCH);
@@ -187,13 +194,13 @@ async function loadAllPlayers(): Promise<Player[]> {
 }
 
 // Thrown errors are not cached, so a failed fetch never sticks for a week.
-const cachedPlayers = unstable_cache(loadAllPlayers, ["pl-players-fd", String(LEAGUE_ID)], {
+const cachedPlayers = unstable_cache(loadAllPlayers, ["pl-players-fd-v2", String(LEAGUE_ID)], {
   revalidate: WEEK,
   tags: ["players"],
 });
 
 let lastFailure = 0;
-export async function getPlayers(): Promise<Player[]> {
+export async function getPlayers(): Promise<PlayerRecord[]> {
   if (Date.now() - lastFailure < FAILURE_COOLDOWN_MS) {
     throw new Error("Upstream failed recently; waiting before retrying");
   }
