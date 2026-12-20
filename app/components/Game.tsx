@@ -83,7 +83,8 @@ export default function Game() {
   const [day, setDay] = useState(0);
   const [guesses, setGuesses] = useState<Guess[]>([]);
   const [status, setStatus] = useState<Status>("playing");
-  const [revealed, setRevealed] = useState(false);
+  const [revealed, setRevealed] = useState(false); // hint text: position and club
+  const [silhouette, setSilhouette] = useState(false); // greyed, blurred photo
   const [stats, setStats] = useState<Stats>(emptyStats);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -115,6 +116,7 @@ export default function Game() {
       if (Array.isArray(saved.g)) setGuesses(saved.g);
       if (saved.st) setStatus(saved.st);
       if (saved.sr) setRevealed(true);
+      if (saved.ss) setSilhouette(true);
     } catch {}
     setStats(loadStats());
     fetchPlayers();
@@ -129,8 +131,8 @@ export default function Game() {
     return players.filter((p) => !guessed.has(p.n) && normalize(p.n).includes(q)).slice(0, 10);
   }, [query, players, guessed]);
 
-  const persist = (g: Guess[], st: Status, sr: boolean) =>
-    ls.set(`skr_gs_${day}`, JSON.stringify({ g, st, sr }));
+  const persist = (g: Guess[], st: Status, sr: boolean, ss: boolean) =>
+    ls.set(`skr_gs_${day}`, JSON.stringify({ g, st, sr, ss }));
 
   function finish(won: boolean, count: number) {
     const next = { ...stats, dist: [...stats.dist], played: stats.played + 1 };
@@ -158,13 +160,18 @@ export default function Game() {
     setStatus(st);
     setQuery("");
     setActive(0);
-    persist(next, st, revealed);
+    persist(next, st, revealed, silhouette);
     if (st !== "playing") finish(won, next.length);
   }
 
   function reveal() {
     setRevealed(true);
-    persist(guesses, status, true);
+    persist(guesses, status, true, silhouette);
+  }
+
+  function revealSilhouette() {
+    setSilhouette(true);
+    persist(guesses, status, revealed, true);
   }
 
   // Reopen the result when coming back to a finished puzzle.
@@ -345,20 +352,33 @@ export default function Game() {
                 <p className="remaining">Guesses remaining: <b>{MAX - guesses.length}</b></p>
               )}
 
+              {/* Nothing is shown until asked for. The silhouette is a grey, blurred photo;
+                  the hint adds position and club and brings the photo back to colour. */}
               <div className="panel hint">
-                {target && (
+                {target && (status !== "playing" || revealed || silhouette) ? (
                   <PlayerPhoto
                     key={target.id}
                     id={target.id}
                     blur={status !== "playing" ? "none" : revealed ? "light" : "heavy"}
                   />
+                ) : (
+                  <div className="sil-box sil-hidden" aria-hidden="true">?</div>
                 )}
                 <p className="hint-text" aria-live="polite">
-                  {revealed && target
+                  {target && (revealed || status !== "playing")
                     ? <>Hint: <b>{target.pos}</b> at <b>{target.c}</b> ({target.cReg})</>
-                    : "Stuck? Reveal their position and club, and sharpen the photo."}
+                    : silhouette
+                      ? "That's their silhouette. Still stuck? Reveal the hint."
+                      : "Stuck? Reveal their silhouette or a hint."}
                 </p>
-                {!revealed && <button className="btn btn-outline" onClick={reveal}>Reveal hint</button>}
+                {status === "playing" && (!revealed || !silhouette) && (
+                  <div className="hint-actions">
+                    {!silhouette && !revealed && (
+                      <button className="btn btn-outline" onClick={revealSilhouette}>Reveal silhouette</button>
+                    )}
+                    {!revealed && <button className="btn btn-primary" onClick={reveal}>Reveal hint</button>}
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -444,8 +464,8 @@ export default function Game() {
   );
 }
 
-// The mystery player's photo: heavily blurred while playing, clearer after the hint,
-// sharp once the game ends. Falls back to a figure when no photo exists.
+// The mystery player's photo: grey and heavily blurred as a silhouette, in colour and
+// lightly blurred after the hint, sharp once the game ends. Falls back to a figure when no photo exists.
 function PlayerPhoto({ id, blur, large = false }: { id: number; blur: "heavy" | "light" | "none"; large?: boolean }) {
   const [failed, setFailed] = useState(false);
   return (
