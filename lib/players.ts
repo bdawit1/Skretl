@@ -1,6 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
-import type { Player, Position } from "./player-types";
+import { MIN_APPS, type Player, type Position } from "./player-types";
 
 // The upstream URL and key live only on the server; the browser talks to /api/players.
 const API_BASE = "https://footballdata.io/api/v1";
@@ -145,6 +145,7 @@ function toPlayer(p: FdPlayer, clubName: string): PlayerRecord | null {
   const club = CLUB_NAMES[clubName] ?? clubName;
   return {
     id: p.player_id,
+    photo: false, // set by attachPhotos
     photoUrl: p.player_image?.startsWith(PHOTO_HOST) ? p.player_image : undefined,
     n: name,
     c: club,
@@ -190,11 +191,103 @@ async function loadAllPlayers(): Promise<PlayerRecord[]> {
     });
   }
   if (players.length < 20) throw new Error(`Only ${players.length} usable players for season ${seasonId}`);
+  await attachPhotos(players);
   return players;
 }
 
+const UA = "SkrtelFanGame/1.0 (daily football guessing game)";
+
+// Works out, once per weekly refresh, which regulars have a photo, so the game only picks
+// daily answers that can show one. Photo files don't count against the API quota.
+async function attachPhotos(records: PlayerRecord[]) {
+  const regulars = records.filter((r) => r.apps >= MIN_APPS);
+
+  // 1. The provider's photo, if its file actually exists (about a quarter don't).
+  for (let i = 0; i < regulars.length; i += 10) {
+    await Promise.all(
+      regulars.slice(i, i + 10).map(async (r) => {
+        if (r.photoUrl && !(await imageExists(r.photoUrl))) r.photoUrl = undefined;
+      }),
+    );
+  }
+
+  // 2. Wikipedia for the rest.
+  const missing = regulars.filter((r) => !r.photoUrl);
+  try {
+    const found = await wikipediaPhotos(missing.map((r) => r.n));
+    for (const r of missing) r.photoUrl = found.get(r.n);
+  } catch (err) {
+    // Those players just sit out of the daily pool until the next refresh.
+    console.error("[players] Wikipedia photo lookup failed", err);
+  }
+
+  for (const r of records) r.photo = r.apps >= MIN_APPS && !!r.photoUrl;
+  const withPhoto = regulars.filter((r) => r.photo).length;
+  console.log(`[players] photos for ${withPhoto}/${regulars.length} regulars`);
+}
+
+async function imageExists(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { method: "HEAD", headers: { "User-Agent": UA }, cache: "no-store" });
+    return res.ok && (res.headers.get("content-type") ?? "").startsWith("image/");
+  } catch {
+    return false;
+  }
+}
+
+type WikiPage = { title: string; missing?: boolean; description?: string; thumbnail?: { source?: string } };
+type WikiQuery = {
+  query?: { pages?: WikiPage[]; normalized?: { from: string; to: string }[]; redirects?: { from: string; to: string }[] };
+};
+
+// Looks names up 50 at a time with Wikipedia's batch API (a handful of requests in total).
+// "Name (footballer)" is tried first, then "Name". A page only counts if Wikipedia
+// describes the person as a footballer, which rules out namesakes and disambiguation pages.
+async function wikipediaPhotos(names: string[]): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (const suffix of [" (footballer)", ""]) {
+    const todo = names.filter((n) => !found.has(n));
+    for (let i = 0; i < todo.length; i += 50) {
+      const batch = todo.slice(i, i + 50);
+      const url = new URL("https://en.wikipedia.org/w/api.php");
+      url.search = new URLSearchParams({
+        action: "query", format: "json", formatversion: "2", redirects: "1",
+        prop: "pageimages|description", piprop: "thumbnail", pithumbsize: "330",
+        titles: batch.map((n) => n + suffix).join("|"),
+      }).toString();
+      const res = await fetch(url, { headers: { "User-Agent": UA }, cache: "no-store" });
+      if (!res.ok) throw new Error(`Wikipedia HTTP ${res.status}`);
+      const { query } = (await res.json()) as WikiQuery;
+
+      // Follow Wikipedia's title normalisation and redirects back to the names we asked for.
+      const hop = new Map<string, string>();
+      for (const m of [...(query?.normalized ?? []), ...(query?.redirects ?? [])]) hop.set(m.from, m.to);
+      const pages = new Map((query?.pages ?? []).map((p) => [p.title, p]));
+      for (const name of batch) {
+        let title = name + suffix;
+        for (let n = 0; n < 3 && hop.has(title); n++) title = hop.get(title)!;
+        const page = pages.get(title);
+        const src = page?.thumbnail?.source;
+        if (page && !page.missing && /football/i.test(page.description ?? "") && src && isWikimedia(src)) {
+          found.set(name, src);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function isWikimedia(src: string) {
+  try {
+    const u = new URL(src);
+    return u.protocol === "https:" && (u.hostname === "wikimedia.org" || u.hostname.endsWith(".wikimedia.org"));
+  } catch {
+    return false;
+  }
+}
+
 // Thrown errors are not cached, so a failed fetch never sticks for a week.
-const cachedPlayers = unstable_cache(loadAllPlayers, ["pl-players-fd-v2", String(LEAGUE_ID)], {
+const cachedPlayers = unstable_cache(loadAllPlayers, ["pl-players-fd-v3", String(LEAGUE_ID)], {
   revalidate: WEEK,
   tags: ["players"],
 });

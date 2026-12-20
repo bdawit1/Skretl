@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Player } from "@/lib/player-types";
+import { MIN_APPS, type Player } from "@/lib/player-types";
 
 const MAX = 8;
 const EPOCH = new Date("2025-01-01").getTime();
@@ -45,9 +45,11 @@ function pickPlayer(players: Player[], day: number) {
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
   h ^= h >>> 16;
-  // Answers come from regulars so the target is someone people have heard of; anyone can be guessed.
-  const regulars = players.filter((p) => p.apps >= 5);
-  const pool = regulars.length >= 20 ? regulars : players;
+  // Answers are regulars with a photo, so the target is someone people have heard of and the
+  // hint can show their face. Anyone can still be guessed.
+  const withPhoto = players.filter((p) => p.apps >= MIN_APPS && p.photo);
+  const regulars = players.filter((p) => p.apps >= MIN_APPS);
+  const pool = withPhoto.length >= 20 ? withPhoto : regulars.length >= 20 ? regulars : players;
   return pool[Math.abs(h) % pool.length];
 }
 
