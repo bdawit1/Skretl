@@ -7,7 +7,7 @@ export type Player = {
   pos: Position;
   age: number;
   hgt: number; // cm
-  sh: number; // shirt number, 0 when unknown
+  apps: number; // league appearances this season
   reg: string; // world region of nationality
   cReg: string; // region of England the club is based in
 };

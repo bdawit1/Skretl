@@ -6,7 +6,7 @@ import type { Player } from "@/lib/player-types";
 
 const MAX = 8;
 const EPOCH = new Date("2025-01-01").getTime();
-const COLS = ["Club", "Country", "Pos", "Age", "Hgt", "Shirt", "Wld Reg", "Club Reg"];
+const COLS = ["Club", "Country", "Pos", "Age", "Hgt", "Apps", "Wld Reg", "Club Reg"];
 const EMOJI = { green: "🟩", yellow: "🟦", gray: "⬜" } as const;
 
 type Score = keyof typeof EMOJI;
@@ -45,7 +45,10 @@ function pickPlayer(players: Player[], day: number) {
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
   h ^= h >>> 16;
-  return players[Math.abs(h) % players.length];
+  // Answers come from regulars so the target is someone people have heard of; anyone can be guessed.
+  const regulars = players.filter((p) => p.apps >= 5);
+  const pool = regulars.length >= 20 ? regulars : players;
+  return pool[Math.abs(h) % pool.length];
 }
 
 // ─── comparison ───
@@ -64,7 +67,7 @@ function compare(g: Player, t: Player): Cell[] {
     { v: g.pos, s: posDiff === 0 ? "green" : posDiff === 1 ? "yellow" : "gray", ar: null },
     numCell(g.age, t.age, 2, String(g.age)),
     numCell(g.hgt, t.hgt, 3, `${g.hgt}cm`),
-    numCell(g.sh, t.sh, 5, g.sh ? `#${g.sh}` : "?", true),
+    numCell(g.apps, t.apps, 3, String(g.apps)),
     eq(g.reg, t.reg),
     eq(g.cReg, t.cReg),
   ];
@@ -373,7 +376,7 @@ export default function Game() {
             <p>Each guess is compared with the mystery player across eight attributes. The colours tell you how close you are.</p>
             <ul className="legend">
               <li><span className="swatch cell-green" aria-hidden="true" /> Exact match for that attribute</li>
-              <li><span className="swatch cell-yellow" aria-hidden="true" /> Close: age within 2 years, height within 3cm, shirt within 5, or an adjacent position (GK, DEF, MID, FWD)</li>
+              <li><span className="swatch cell-yellow" aria-hidden="true" /> Close: age within 2 years, height within 3cm, league appearances this season within 3, or an adjacent position (GK, DEF, MID, FWD)</li>
               <li><span className="swatch cell-gray" aria-hidden="true" /> No match</li>
             </ul>
             <p><b>Wld Reg</b> is the world region of the player&apos;s nationality (W. Europe, S. America, Africa and so on).</p>
