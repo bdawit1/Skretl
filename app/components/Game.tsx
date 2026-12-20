@@ -174,7 +174,7 @@ export default function Game() {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [running]);
-  const elapsed = finalSecs ?? (startedAt !== null ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0);
+  const elapsed = finalSecs ?? (status !== "playing" ? 0 : startedAt !== null ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0);
 
   function startClock() {
     if (startedAt !== null || status !== "playing") return;
@@ -326,7 +326,9 @@ export default function Game() {
           <div className="page-head">
             <h1>Guess the Premier League player</h1>
             <p className="meta">
-              Puzzle <b>#{day || "–"}</b> · Daily streak <b>{dayStreak}</b> · High score <b>{stats.highScore}</b>
+              Puzzle <b>#{day || "–"}</b> · Daily streak <b>{dayStreak}</b> · High score <b>{stats.highScore}</b> ·{" "}
+              Time <b className="timer" role="timer" aria-label={`${elapsed} seconds`}>{fmtTime(elapsed)}</b>
+              {startedAt === null && status === "playing" && <span className="timer-note"> (starts when you type)</span>}
             </p>
           </div>
 
@@ -416,15 +418,11 @@ export default function Game() {
               </div>
 
               {status === "playing" && (
-                <p className="remaining">
-                  Guesses remaining: <b>{MAX - guesses.length}</b> · {startedAt === null
-                    ? "Timer starts when you type"
-                    : <>Time <b className="timer" role="timer" aria-label={`${elapsed} seconds`}>{fmtTime(elapsed)}</b></>}
-                </p>
+                <p className="remaining">Guesses remaining: <b>{MAX - guesses.length}</b></p>
               )}
 
               {/* Nothing is shown until asked for. The silhouette is a grey, blurred photo;
-                  the hint adds position and club and brings the photo back to colour. */}
+                  the hint adds position and club and sharpens the photo, which stays grey until the game ends. */}
               <div className="panel hint">
                 {target && (status !== "playing" || revealed || silhouette) ? (
                   <PlayerPhoto
@@ -543,8 +541,8 @@ export default function Game() {
   );
 }
 
-// The mystery player's photo: grey and heavily blurred as a silhouette, in colour and
-// lightly blurred after the hint, sharp once the game ends. Falls back to a figure when no photo exists.
+// The mystery player's photo: grey and blurred as a silhouette, still grey but less
+// blurred after the hint, in colour and sharp once the game ends. Falls back to a figure when no photo exists.
 function PlayerPhoto({ id, blur, large = false }: { id: number; blur: "heavy" | "light" | "none"; large?: boolean }) {
   const [failed, setFailed] = useState(false);
   return (
